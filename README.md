@@ -19,6 +19,7 @@ Places in the ocean where the tide barely rises or falls, even though high and l
 An endless zoom through nested Klimax tori. The Klimax torus is the one ring shape (R/r = φ, the golden ratio) whose four natural radii are all powers of φ, so the same pattern repeats at every scale.
 
 - **Animation:** [open the model](https://krimseylilleth.github.io/universe/liquid-universe/klimax_ladder_animation.html)
+- **Fluid ring:** [open the model](https://krimseylilleth.github.io/universe/liquid-universe/klimax_fluid_ring.html). What a spinning ring of fluid looks like when its inner and outer edges are set to the Klimax edges, either orbiting a central mass (from ordinary gravity up to a black hole, using Einstein's relativity) or held together by its own gravity. The edges match. The cross-section is never a perfect circle.
 - **Paper:** *The Klimax Torus: The unique aspect ratio whose radii are powers of φ at every scale* ([doi:10.5281/zenodo.20821925](https://doi.org/10.5281/zenodo.20821925))
 
 ## Suggestions welcome
