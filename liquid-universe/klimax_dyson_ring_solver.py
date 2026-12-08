@@ -1,9 +1,9 @@
 # Self-consistent-field (Hachisu 1986) solver for a uniformly rotating,
+# uniform-density, self-gravitating fluid body in Newtonian gravity (G=rho=1).
 # Used for the "On its own (Dyson ring)" mode of klimax_fluid_ring.html.
 # Run: python3 klimax_dyson_ring_solver.py 150 90   (needs numpy, scipy; about 2 GB of memory)
 # First solves a spinning spheroid with a known exact answer as a check, then the ring
 # whose inner and outer edges have the Klimax ratio phi^-3.
-# uniform-density, self-gravitating fluid body in Newtonian gravity (G=rho=1).
 import numpy as np, sys, time
 from scipy.special import ellipk
 from scipy.interpolate import RegularGridInterpolator
