@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Skyrme Torus</title>
+<style>
+  :root { --bg:#05060a; --panel:rgba(12,14,22,0.88); --text:#dde3ee; --dim:#a3abbc; --accent:#ffc861; --line:#2a3042; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:system-ui, -apple-system, Segoe UI, sans-serif; overflow:hidden; }
+  canvas { display:block; touch-action:none; }
+  #panel { position:absolute; top:12px; left:12px; width:350px; max-height:calc(100vh - 24px); overflow-y:auto;
+           background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; font-size:15px; line-height:1.45; box-sizing:border-box; }
+  h1 { font-size:20px; margin:0 0 6px; color:var(--accent); font-weight:600; }
+  p { margin:0 0 8px; color:var(--dim); }
+  label { display:flex; justify-content:space-between; margin-top:8px; }
+  label.c { justify-content:flex-start; gap:7px; }
+  input[type=range] { width:100%; margin:4px 0; }
+  button { background:#1c2133; color:var(--text); border:1px solid #3a4260; border-radius:6px; padding:8px 12px; font-size:15px; cursor:pointer; }
+  #readout { margin:10px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:8px 0; font-variant-numeric:tabular-nums; }
+  #readout div { display:flex; justify-content:space-between; gap:10px; }
+  #readout span:first-child { color:var(--dim); }
+  #readout span:last-child { white-space:nowrap; }
+  .key { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; }
+  #toggle { float:right; padding:1px 9px; }
+  #panel.collapsed .body { display:none; }
+  @media (max-width:600px) { #panel { top:auto; bottom:10px; left:10px; right:10px; width:auto; max-height:46vh; font-size:14px; } }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Skyrme Torus <button id="toggle" aria-label="Show or hide panel">–</button></h1>
+  <div class="body">
+    <p>In the Skyrme model, protons and neutrons are knots in a smooth field. Put two together and their lowest-energy shape is a donut: a simple picture of the deuteron, one proton plus one neutron.</p>
+    <p>Nothing flows here. The surface shows where the "stuff" of the two particles is packed. Colour shows which way the field points. Going once around the ring, the colours repeat <b>twice</b>, once for each particle.</p>
+    <label><span>Surface drawn at</span><span id="qVal"></span></label>
+    <input id="q" type="range" min="3" max="95" step="1" value="25" aria-label="Density at which the surface is drawn">
+    <label class="c"><input id="cut" type="checkbox" checked> Slice it open</label>
+    <label class="c"><input id="hue" type="checkbox" checked> Colour by field direction</label>
+    <label class="c"><input id="spin" type="checkbox" checked> Turn the view slowly</label>
+    <div id="readout">
+      <div><span>Particles in the ring</span><span id="rB"></span></div>
+      <div><span>Energy each, alone</span><span id="rE1"></span></div>
+      <div><span>Energy each, in the ring</span><span id="rE2"></span></div>
+      <div><span>Densest ring, across</span><span id="rD"></span></div>
+    </div>
+    <p>Energy each is lower in the ring, so the pair stays together. The published value for this method is 1.208; the full solution is about 3% lower still.</p>
+    <p>On the cut faces, brighter means denser. The exact centre is empty.</p>
+    <p>Method: Houghton, Manton &amp; Sutcliffe (1998), arXiv hep-th/9705151. Solved live in your browser. Size uses one standard calibration of the model (e = 5.45, F<sub>π</sub> = 129 MeV); other choices change it.</p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x05060a);
+renderer.localClippingEnabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 200);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 0.75); key.position.set(1, 2, 1.5); camera.add(key); scene.add(camera);
+
+// keep the object centred in the space the panel leaves free
+function resize() {
+  const w = innerWidth, h = innerHeight, box = $('panel').getBoundingClientRect(), phone = w <= 600;
+  renderer.setSize(w, h);
+  const freeW = phone ? w : w - box.right, freeH = phone ? box.top : h;
+  camera.aspect = w / h;
+  camera.setViewOffset(w, h, phone ? 0 : -box.right / 2, phone ? (h - freeH) / 2 : 0, w, h);
+  const half = Math.tan(camera.fov * Math.PI / 360);
+  const dist = SIZE / half * Math.max(h / freeH, h / freeW);
+  camera.position.sub(controls.target).setLength(dist).add(controls.target);
+  camera.updateProjectionMatrix();
+}
+
+const SIZE = 1.95;
+camera.position.set(0.25, 0.85, 1);
+
+// Rational map approximation: the field's direction follows R(z) = z^N, and only the profile f(r) is unknown.
+// f minimises E = 1/(3π) ∫ r²f'² + 2N(f'²+1)sin²f + I sin⁴f/r² dr, with f(0)=π and f(∞)=0. Solved by Newton's method.
+function solveSkyrme(N, I) {
+  const n = 6000, h = 30 / n, f = new Float64Array(n + 1);
+  for (let i = 1; i < n; i++) f[i] = 4 * Math.atan(Math.exp(-i * h / (N > 1 ? 1.3 : 1)));
+  f[0] = Math.PI;
+  const b = new Float64Array(n), c = new Float64Array(n), d = new Float64Array(n), x = new Float64Array(n + 1);
+  for (let it = 0; it < 60; it++) {
+    for (let i = 1; i < n; i++) {
+      const r = i * h, s = Math.sin(f[i]), s2 = Math.sin(2 * f[i]), c2 = Math.cos(2 * f[i]);
+      const p = (f[i + 1] - f[i - 1]) / (2 * h), q = (f[i + 1] - 2 * f[i] + f[i - 1]) / (h * h);
+      const A = r * r + 2 * N * s * s, G = N * (p * p - 1) - I * s * s / (r * r), dp = 2 * r + 2 * N * s2 * p;
+      const lo = A / (h * h) - dp / (2 * h), m = i > 1 ? lo / b[i - 1] : 0;
+      b[i] = -2 * A / (h * h) + 2 * N * s2 * q + 2 * c2 * G - I * s2 * s2 / (r * r) - (i > 1 ? m * c[i - 1] : 0);
+      c[i] = A / (h * h) + dp / (2 * h);
+      d[i] = -(A * q + 2 * r * p + s2 * G) - (i > 1 ? m * d[i - 1] : 0);
+    }
+    let big = 0;
+    for (let i = n - 1; i > 0; i--) { x[i] = (d[i] - c[i] * x[i + 1]) / b[i]; big = Math.max(big, Math.abs(x[i])); }
+    const step = Math.min(1, 0.3 / big);
+    for (let i = 1; i < n; i++) f[i] += step * x[i];
+    if (big < 1e-9) break;
+  }
+  let E = 0, B = 0; const g = new Float64Array(n); // g = radial part of the particle density
+  for (let i = 0; i < n; i++) {
+    const r = (i + 0.5) * h, p = (f[i + 1] - f[i]) / h, S = Math.sin((f[i] + f[i + 1]) / 2) ** 2;
+    E += h * (r * r * p * p + 2 * N * (p * p + 1) * S + I * S * S / (r * r)) / (3 * Math.PI);
+    B -= h * p * S * 2 * N / Math.PI;
+    g[i] = -p * S / (r * r);
+  }
+  return { E, B, g, h };
+}
+const one = solveSkyrme(1, 1), two = solveSkyrme(2, Math.PI + 8 / 3);
+let peak = 0; two.g.forEach((v, i) => { if (v > two.g[peak]) peak = i; });
+const gmax = two.g[peak], rPeak = (peak + 0.5) * two.h;
+const gAt = r => { const t = Math.max(0, r / two.h - 0.5), i = Math.floor(t); return (two.g[i] + (two.g[i + 1] - two.g[i]) * (t - i)) / gmax; };
+const FM = 2 / (5.45 * 129) * 197.327; // one Skyrme length unit in femtometres
+$('rB').textContent = two.B.toFixed(3);
+$('rE1').textContent = one.E.toFixed(3);
+$('rE2').textContent = (two.E / 2).toFixed(3);
+$('rD').textContent = '≈ ' + (2 * rPeak * FM).toFixed(1) + ' × 10⁻¹⁵ m';
+
+// density / max = gAt(r) · J(θ)/4, with J = (sinθ / (1 − ½ sin²θ))². On a contour at level q this can be solved for θ.
+function contourSin(r, q) { const k = 2 * Math.sqrt(Math.min(1, q / gAt(r))); return Math.min(1, (Math.sqrt(1 + 2 * k * k) - 1) / k); }
+function contour(q, n) { // [distance from axis, height] around the tube, plus the radii used
+  const edge = (a, b) => { for (let i = 0; i < 50; i++) { const m = (a + b) / 2; if (gAt(m) > q) a = m; else b = m; } return a; };
+  const r1 = edge(rPeak, two.h), r2 = edge(rPeak, 12), top = [], rs = [];
+  for (let i = 0; i <= n; i++) {
+    const r = r1 + (r2 - r1) * (1 - Math.cos(Math.PI * i / n)) / 2, s = i === 0 || i === n ? 1 : contourSin(r, q);
+    rs.push([r, Math.asin(s)]); top.push([r * s, r * Math.sqrt(1 - s * s)]);
+  }
+  return { loop:top.concat(top.slice(0, -1).reverse().map(([a, b]) => [a, -b])), rs };
+}
+
+const HALF = 0.55; // half-angle of the slice, radians
+const wedge = [1, -1].map(s => new THREE.Plane(new THREE.Vector3(s * Math.cos(HALF), 0, -Math.sin(HALF)), 0));
+const skinMat = new THREE.MeshStandardMaterial({ vertexColors:true, side:THREE.DoubleSide, roughness:0.45, clipIntersection:true });
+const skin = new THREE.Mesh(new THREE.BufferGeometry(), skinMat);
+const faces = [1, -1].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors:true, side:THREE.DoubleSide })));
+scene.add(skin, ...faces);
+const heat = [[0, 0x1a1030], [0.3, 0x7a1f6b], [0.6, 0xe8553c], [0.85, 0xffc861], [1, 0xfffbe0]].map(([t, c]) => [t, new THREE.Color(c)]);
+const col = new THREE.Color();
+function heatColor(v) { let i = 1; while (i < heat.length - 1 && heat[i][0] < v) i++; const [a, A] = heat[i - 1], [b, B] = heat[i]; return col.copy(A).lerp(B, (v - a) / (b - a)); }
+
+function grid(geo, rows, cols, at) { // build a mesh from a rows × cols sheet of points
+  const p = [], c = [], idx = [];
+  for (let i = 0; i <= rows; i++) for (let j = 0; j <= cols; j++) { const v = at(i, j); p.push(v[0], v[1], v[2]); c.push(col.r, col.g, col.b); }
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { const a = i * (cols + 1) + j, b = a + cols + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); geo.setIndex(idx);
+}
+function rebuild() {
+  const q = $('q').value / 100, { loop, rs } = contour(q, 60);
+  $('qVal').textContent = $('q').value + '% of peak density';
+  const G = new THREE.BufferGeometry(), COLS = 180, hue = $('hue').checked;
+  grid(G, loop.length - 1, COLS, (i, j) => {
+    const [a, y] = loop[i], t = 2 * Math.PI * j / COLS;
+    // field direction for R = z²: its angle turns twice per lap; its tilt goes from up (top) to down (bottom)
+    const z = Math.sqrt(a * a + y * y), T = Math.tan(Math.acos(y / z) / 2) ** 4, tilt = (1 - T) / (1 + T);
+    if (hue) col.setHSL((2 * j / COLS) % 1, 0.75, 0.5 + 0.28 * tilt); else col.set(0x8fa8d8);
+    return [a * Math.sin(t), y, a * Math.cos(t)];
+  });
+  G.computeVertexNormals();
+  skin.geometry.dispose(); skin.geometry = G;
+  faces.forEach((m, k) => {
+    const ang = k ? -HALF : HALF, F = new THREE.BufferGeometry();
+    grid(F, rs.length - 1, 40, (i, j) => {
+      const [r, th0] = rs[i], th = th0 + (Math.PI - 2 * th0) * j / 40, s = Math.sin(th);
+      heatColor(Math.min(1, gAt(r) * (s / (1 - s * s / 2)) ** 2 / 4));
+      return [r * s * Math.sin(ang), r * Math.cos(th), r * s * Math.cos(ang)];
+    });
+    m.geometry.dispose(); m.geometry = F;
+  });
+}
+function toggles() {
+  const on = $('cut').checked;
+  skinMat.clippingPlanes = on ? wedge : null; skinMat.needsUpdate = true;
+  faces.forEach(m => m.visible = on);
+  controls.autoRotate = $('spin').checked; controls.autoRotateSpeed = 0.8;
+}
+$('q').oninput = $('hue').onchange = rebuild;
+$('cut').onchange = $('spin').onchange = toggles;
+rebuild(); toggles();
+(function frame() { requestAnimationFrame(frame); controls.update(); renderer.render(scene, camera); })();
+
+$('toggle').onclick = () => { const c = $('panel').classList.toggle('collapsed'); $('toggle').textContent = c ? '+' : '–'; resize(); };
+addEventListener('resize', resize);
+resize();
+</script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Light-Loop Electron</title>
+<style>
+  :root { --bg:#05060a; --panel:rgba(12,14,22,0.88); --text:#dde3ee; --dim:#a3abbc; --accent:#ffc861; --line:#2a3042; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:system-ui, -apple-system, Segoe UI, sans-serif; overflow:hidden; }
+  canvas { display:block; touch-action:none; }
+  #panel { position:absolute; top:12px; left:12px; width:350px; max-height:calc(100vh - 24px); overflow-y:auto;
+           background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; font-size:15px; line-height:1.45; box-sizing:border-box; }
+  h1 { font-size:20px; margin:0 0 6px; color:var(--accent); font-weight:600; }
+  p { margin:0 0 8px; color:var(--dim); }
+  label { display:flex; justify-content:space-between; margin-top:8px; }
+  label.c { justify-content:flex-start; gap:7px; }
+  input[type=range] { width:100%; margin:4px 0; }
+  button { background:#1c2133; color:var(--text); border:1px solid #3a4260; border-radius:6px; padding:8px 12px; font-size:15px; cursor:pointer; }
+  #readout { margin:10px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:8px 0; font-variant-numeric:tabular-nums; }
+  #readout div { display:flex; justify-content:space-between; gap:10px; }
+  #readout span:first-child { color:var(--dim); }
+  #readout span:last-child { white-space:nowrap; }
+  .key { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; }
+  #toggle { float:right; padding:1px 9px; }
+  #panel.collapsed .body { display:none; }
+  @media (max-width:600px) { #panel { top:auto; bottom:10px; left:10px; right:10px; width:auto; max-height:46vh; font-size:14px; } }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Light-Loop Electron <button id="toggle" aria-label="Show or hide panel">–</button></h1>
+  <div class="body">
+    <p>A 1997 proposal: the electron is one wavelength of light, looping twice around a donut before it meets its own tail. This is a proposal, not accepted physics.</p>
+    <p><span class="key" style="background:#ffc861"></span>One full path of light<br>
+       <span class="key" style="background:#59b7ff"></span>Energy flowing on nested donuts<br>
+       <span class="key" style="background:#ff6d7a"></span>Electric field (E)<br>
+       <span class="key" style="background:#7fe08a"></span>Magnetic field (B)</p>
+    <label><span>Which donut the path rides on</span><span id="outVal"></span></label>
+    <input id="out" type="range" min="1" max="2.5" step="0.01" value="2.5" aria-label="Which donut the path rides on">
+    <label><span>Speed</span></label>
+    <input id="spd" type="range" min="0" max="2" step="0.05" value="0.6" aria-label="Speed">
+    <label class="c"><input id="cut" type="checkbox" checked> Slice it open</label>
+    <label class="c"><input id="eOn" type="checkbox" checked> Electric field arrows</label>
+    <label class="c"><input id="bOn" type="checkbox"> Magnetic field arrows</label>
+    <label class="c"><input id="flow" type="checkbox" checked> Flowing energy</label>
+    <label class="c"><input id="pos" type="checkbox"> Flip to the positron (antimatter twin)</label>
+    <div id="readout">
+      <div><span>Ring radius, λ/4π</span><span id="rR"></span></div>
+      <div><span>Laps around per second</span><span id="rF"></span></div>
+      <div><span>Charge the paper estimates</span><span id="rQ"></span></div>
+      <div><span>Path length, flat space</span><span id="rL"></span></div>
+    </div>
+    <p>The E arrows always point into the donut's tube, so from outside they always point inward. That is how the paper gets a negative charge from light, which has none.</p>
+    <p>The paper needs every path to be exactly 1 wavelength long. Drawn in ordinary space, the outer ones come out longer. The authors say space inside is curved, but don't explain what curves it.</p>
+    <p>Source: Williamson &amp; van der Mark, <i>Annales de la Fondation Louis de Broglie</i> 22, 133 (1997), Figures 1 and 2. Nested shapes are fitted to Figure 2; the paper gives no formula for them.</p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x05060a);
+renderer.localClippingEnabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 200);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 0.75); key.position.set(1, 2, 1.5); camera.add(key); scene.add(camera);
+
+// keep the object centred in the space the panel leaves free
+function resize() {
+  const w = innerWidth, h = innerHeight, box = $('panel').getBoundingClientRect(), phone = w <= 600;
+  renderer.setSize(w, h);
+  const freeW = phone ? w : w - box.right, freeH = phone ? box.top : h;
+  camera.aspect = w / h;
+  camera.setViewOffset(w, h, phone ? 0 : -box.right / 2, phone ? (h - freeH) / 2 : 0, w, h);
+  const half = Math.tan(camera.fov * Math.PI / 360);
+  const dist = SIZE / half * Math.max(h / freeH, h / freeW);
+  camera.position.sub(controls.target).setLength(dist).add(controls.target);
+  camera.updateProjectionMatrix();
+}
+
+const SIZE = 2.75;
+camera.position.set(0.25, 0.75, 1);
+
+// Lengths are in units of the ring radius r = λ/4π (the "eye" of the torus).
+// Nested donuts are the surfaces of toroidal coordinates, which match the paper's Figure 2.
+// A donut is named by its outer radius w; its inner radius is then 1/w.
+const donut = w => ({ R:(w + 1 / w) / 2, a:(w - 1 / w) / 2 });
+// s runs 0..2π over one full path: once through the hole, twice around the ring (left-handed)
+function pathPoint(w, s, turn, P, N) {
+  const u = (w * w - 1) / (w * w + 1), d = 1 - u * Math.cos(s), k = 2 * w / (w * w + 1); // u = 1/cosh τ, k = tanh τ
+  const rho = k / d, y = u * Math.sin(s) / d, ph = 2 * s + turn, c = Math.cos(ph), n = -Math.sin(ph);
+  P.set(rho * c, y, rho * n);
+  if (N) { const { R } = donut(w); N.set((rho - R) * c, y, (rho - R) * n).normalize(); } // outward from the tube
+}
+// table that turns "fraction of the path travelled" into s, so the light moves at constant speed
+const STEPS = 720;
+function speedTable(w) {
+  const len = new Float64Array(STEPS + 1), p = new THREE.Vector3(), q = new THREE.Vector3();
+  pathPoint(w, 0, 0, p);
+  for (let i = 1; i <= STEPS; i++) { pathPoint(w, 2 * Math.PI * i / STEPS, 0, q); len[i] = len[i - 1] + p.distanceTo(q); p.copy(q); }
+  return len;
+}
+function sAt(len, frac) {
+  const t = (frac - Math.floor(frac)) * len[STEPS];
+  let lo = 0, hi = STEPS;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (len[m] <= t) lo = m; else hi = m; }
+  return 2 * Math.PI * (lo + (t - len[lo]) / (len[hi] - len[lo])) / STEPS;
+}
+
+// slice: remove the wedge facing the starting camera
+const wedge = [new THREE.Plane(new THREE.Vector3(-0.87, 0, -0.5), 0), new THREE.Plane(new THREE.Vector3(0.87, 0, -0.5), 0)];
+const sliced = [];
+const addSliced = (geo, mat, Kind) => { mat.clipIntersection = true; sliced.push(mat); const o = new Kind(geo, mat); scene.add(o); return o; };
+
+const SHELLS = [2.5, 1.9, 1.5, 1.25, 1.1];
+SHELLS.forEach((w, i) => {
+  const { R, a } = donut(w);
+  const g = new THREE.TorusGeometry(R, a, 48, 128); g.rotateX(Math.PI / 2);
+  addSliced(g, new THREE.MeshStandardMaterial({ color:0x2f6fb8, transparent:true, opacity:0.10 + 0.05 * i, side:THREE.DoubleSide, depthWrite:false, roughness:0.6 }), THREE.Mesh);
+  // the cut edge of each donut, as in Figure 2
+  for (const e of [-1, 1]) {
+    const pts = [];
+    const cx = e * 0.5, cz = 0.87;  // direction lying in the cutting plane
+    for (let k = 0; k <= 64; k++) { const t = k / 64 * 2 * Math.PI, rr = R + a * Math.cos(t); pts.push(new THREE.Vector3(rr * cx, a * Math.sin(t), rr * cz)); }
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color:0x9ed4ff }));
+    l.userData.edge = true; scene.add(l);
+  }
+});
+// flow lines on the outer donut
+{ const pts = [], p = new THREE.Vector3(), M = 18;
+  for (let j = 0; j < M; j++) for (let i = 0; i < 240; i++) for (const e of [0, 1]) {
+    pathPoint(2.5, 2 * Math.PI * (i + e) / 240, 2 * Math.PI * j / M, p); pts.push(p.clone()); }
+  addSliced(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color:0x59b7ff, transparent:true, opacity:0.35 }), THREE.LineSegments);
+}
+// the eye of the torus and the central axis
+const eye = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 8, 128).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color:0xffffff }));
+scene.add(eye);
+scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.9, 0), new THREE.Vector3(0, 1.9, 0)]), new THREE.LineBasicMaterial({ color:0x596079 })));
+
+// moving energy dots
+const DOTS = 1100, dots = [], tables = SHELLS.map(speedTable);
+for (let i = 0; i < DOTS; i++) { const k = i % 10 < 4 ? 0 : i % 10 < 7 ? 1 : i % 10 < 9 ? 2 : 3; dots.push({ k, f:Math.random(), turn:Math.random() * 2 * Math.PI }); }
+const dotGeo = new THREE.BufferGeometry(); dotGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DOTS * 3), 3));
+const dotObj = addSliced(dotGeo, new THREE.PointsMaterial({ color:0x9ed4ff, size:0.035, transparent:true, opacity:0.9, depthWrite:false }), THREE.Points);
+dotObj.frustumCulled = false;
+
+// the highlighted path, with arrows for its fields
+class LightPath extends THREE.Curve {
+  constructor(w) { super(); this.w = w; }
+  getPoint(t, out = new THREE.Vector3()) { pathPoint(this.w, 2 * Math.PI * t, 0, out); return out; }
+}
+const pathMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color:0xffc861, emissive:0x8a5a00, roughness:0.4 }));
+scene.add(pathMesh);
+const ARROWS = 26, arrowGeo = (() => { // one shape: shaft plus head, pointing along +y, length 1
+  const a = new THREE.CylinderGeometry(0.035, 0.035, 0.7, 8).translate(0, 0.35, 0).toNonIndexed(), b = new THREE.ConeGeometry(0.1, 0.3, 12).translate(0, 0.85, 0).toNonIndexed(), g = new THREE.BufferGeometry();
+  for (const n of ['position', 'normal']) { const x = a.attributes[n].array, y = b.attributes[n].array, z = new Float32Array(x.length + y.length); z.set(x); z.set(y, x.length); g.setAttribute(n, new THREE.BufferAttribute(z, 3)); }
+  return g; })();
+const arrowSet = color => { const m = new THREE.InstancedMesh(arrowGeo, new THREE.MeshStandardMaterial({ color, emissive:color, emissiveIntensity:0.35 }), ARROWS); m.frustumCulled = false; scene.add(m); return m; };
+const eArrows = arrowSet(0xff6d7a), bArrows = arrowSet(0x7fe08a);
+
+// numbers, from CODATA constants and the paper's formulas
+const h = 6.62607015e-34, c = 299792458, me = 9.1093837e-31, e0 = 8.8541878e-12, e = 1.602176634e-19;
+const lambda = h / (me * c);
+$('rR').textContent = (lambda / (4 * Math.PI) * 1e15).toFixed(0) + ' × 10⁻¹⁵ m';
+$('rF').textContent = (2 * c / lambda / 1e20).toFixed(2) + ' × 10²⁰';
+let table;
+function rebuild() {
+  const w = Math.max(1.0001, +$('out').value);
+  table = speedTable(w);
+  pathMesh.geometry.dispose();
+  pathMesh.geometry = new THREE.TubeGeometry(new LightPath(w), 400, 0.03, 10, true);
+  $('outVal').textContent = w < 1.005 ? 'centre' : w.toFixed(2) + ' r';
+  $('rL').textContent = (table[STEPS] / (4 * Math.PI)).toFixed(2) + ' wavelengths';
+}
+function toggles() {
+  const on = $('cut').checked;
+  sliced.forEach(m => { m.clippingPlanes = on ? wedge : null; m.needsUpdate = true; });
+  scene.traverse(o => { if (o.userData.edge) o.visible = on; });
+  eArrows.visible = $('eOn').checked; bArrows.visible = $('bOn').checked; dotObj.visible = $('flow').checked;
+  // Eq. 5: q = (1/2π) √(3 ε₀ ħ c)
+  $('rQ').textContent = ($('pos').checked ? '+' : '−') + (Math.sqrt(3 * e0 * h / (2 * Math.PI) * c) / (2 * Math.PI) / e).toFixed(2) + ' (real: ' + ($('pos').checked ? '+1)' : '−1)');
+}
+$('out').oninput = rebuild;
+for (const id of ['cut', 'eOn', 'bOn', 'flow', 'pos']) $(id).onchange = toggles;
+
+let dist = 0, last = performance.now();
+const P = new THREE.Vector3(), Q = new THREE.Vector3(), N = new THREE.Vector3(), T = new THREE.Vector3(), B = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0), quat = new THREE.Quaternion(), mat = new THREE.Matrix4(), one = new THREE.Vector3();
+function frame(now) {
+  requestAnimationFrame(frame);
+  dist += Math.min(0.05, (now - last) / 1000) * 2.4 * $('spd').value; last = now;
+  const w = Math.max(1.0001, +$('out').value), sign = $('pos').checked ? -1 : 1;
+  for (let i = 0; i < ARROWS; i++) {
+    const s = sAt(table, dist / table[STEPS] + i / ARROWS);
+    pathPoint(w, s, 0, P, N); pathPoint(w, s + 1e-3, 0, Q);
+    T.subVectors(Q, P).normalize();
+    N.multiplyScalar(-sign);                 // E: into the tube for the electron, out for the positron
+    B.crossVectors(T, N).normalize();        // light always has B = direction × E
+    for (const [set, dir] of [[eArrows, N], [bArrows, B]]) {
+      mat.compose(P, quat.setFromUnitVectors(UP, dir), one.set(0.9, 0.42, 0.9)); set.setMatrixAt(i, mat);
+    }
+  }
+  eArrows.instanceMatrix.needsUpdate = bArrows.instanceMatrix.needsUpdate = true;
+  const arr = dotGeo.attributes.position.array;
+  dots.forEach((d, i) => { pathPoint(SHELLS[d.k], sAt(tables[d.k], d.f + dist / tables[d.k][STEPS]), d.turn, P); P.toArray(arr, i * 3); });
+  dotGeo.attributes.position.needsUpdate = true;
+  controls.update();
+  renderer.render(scene, camera);
+}
+rebuild(); toggles(); requestAnimationFrame(frame);
+
+$('toggle').onclick = () => { const c = $('panel').classList.toggle('collapsed'); $('toggle').textContent = c ? '+' : '–'; resize(); };
+addEventListener('resize', resize);
+resize();
+</script>
+</body>
+</html>
