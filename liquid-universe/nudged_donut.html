@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nudged Donut</title>
+<style>
+  :root { --bg:#05060a; --panel:rgba(12,14,22,0.88); --text:#dde3ee; --dim:#a3abbc; --accent:#ffc861; --line:#2a3042; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:system-ui, -apple-system, Segoe UI, sans-serif; overflow:hidden; }
+  canvas { display:block; touch-action:none; }
+  #panel { position:absolute; top:12px; left:12px; width:350px; max-height:calc(100vh - 24px); overflow-y:auto;
+           background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; font-size:15px; line-height:1.45; box-sizing:border-box; }
+  h1 { font-size:20px; margin:0 0 6px; color:var(--accent); font-weight:600; }
+  p { margin:0 0 8px; color:var(--dim); }
+  label { display:flex; justify-content:space-between; margin-top:8px; }
+  label.c { justify-content:flex-start; gap:7px; }
+  input[type=range] { width:100%; margin:4px 0; }
+  button { background:#1c2133; color:var(--text); border:1px solid #3a4260; border-radius:6px; padding:8px 12px; font-size:15px; cursor:pointer; }
+  #readout { margin:10px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:8px 0; font-variant-numeric:tabular-nums; }
+  #readout div { display:flex; justify-content:space-between; gap:10px; }
+  #readout span:first-child { color:var(--dim); }
+  #readout span:last-child { white-space:nowrap; }
+  .key { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; }
+  .btns { display:flex; gap:5px; flex-wrap:wrap; margin-top:4px; } .btns button { padding:5px 8px; font-size:13px; }
+  #map, #sky { border-radius:6px; }
+  #toggle { float:right; padding:1px 9px; }
+  #panel.collapsed .body { display:none; }
+  @media (max-width:600px) { #panel { top:auto; bottom:10px; left:10px; right:10px; width:auto; max-height:46vh; font-size:14px; } }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Nudged Donut <button id="toggle" aria-label="Show or hide panel">–</button></h1>
+  <div class="body">
+    <p>Light circles the ring and the tube of a donut at the same speed. Nudge it on every lap: does the motion stay orderly, or scramble?</p>
+    <label><span>Donut proportion, R/r</span><span id="xVal"></span></label>
+    <input id="x" type="range" min="1.05" max="2.95" step="0.001" value="1.618" aria-label="Donut proportion">
+    <div class="btns"><button data-x="1.618034">φ 1.618</button> <button data-x="1.381966">1.382</button> <button data-x="1.414214">√2</button> <button data-x="1.5">1.5</button> <button data-x="1.785">1.785</button> <button data-x="2.618034">φ + 1</button></div>
+    <label><span>Nudge strength</span><span id="eVal"></span></label>
+    <input id="e" type="range" min="0" max="1" step="0.005" value="0.3" aria-label="Nudge strength">
+    <label class="c"><input type="radio" name="kind" value="0" checked> Sharp bump at one spot</label>
+    <label class="c"><input type="radio" name="kind" value="1"> Smooth dent, spread out</label>
+    <div id="readout"><div><span>This proportion breaks at about</span><span id="rB"></span></div><div><span>Right now</span><span id="rV"></span></div></div>
+    <p><b>One dot per lap.</b> A clean curve means orderly. A few separate islands means locked. A cloud means scrambled.</p>
+    <canvas id="map" height="190"></canvas>
+    <p style="margin-top:8px"><b>Breaking strength of every proportion.</b> Taller survives a stronger nudge. Tap to pick one. The gold line is φ.</p>
+    <canvas id="sky" height="120"></canvas>
+    <p style="margin-top:8px">φ ties for the top with the sharp bump. With the smooth dent it doesn't win. Bars come from a separate long simulation and are accurate to a few percent. This treats light as moving paths, not full waves.</p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x05060a);
+renderer.localClippingEnabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 200);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 0.75); key.position.set(1, 2, 1.5); camera.add(key); scene.add(camera);
+
+// keep the object centred in the space the panel leaves free
+function resize() {
+  const w = innerWidth, h = innerHeight, box = $('panel').getBoundingClientRect(), phone = w <= 600;
+  renderer.setSize(w, h);
+  const freeW = phone ? w : w - box.right, freeH = phone ? box.top : h;
+  camera.aspect = w / h;
+  camera.setViewOffset(w, h, phone ? 0 : -box.right / 2, phone ? (h - freeH) / 2 : 0, w, h);
+  const half = Math.tan(camera.fov * Math.PI / 360);
+  const dist = SIZE / half * Math.max(h / freeH, h / freeW);
+  camera.position.sub(controls.target).setLength(dist).add(controls.target);
+  camera.updateProjectionMatrix();
+}
+
+const SIZE = 1.15;
+camera.position.set(0.2, 0.9, 1);
+const SKY = [[0,0,0,0,0,0,0,0,0,0,0,0,0,0.61,0.61,0.66,0.66,0.71,0.74,0.71,0.77,0.8,0.82,0.81,0.76,0.75,0.85,0.9,0.88,0.89,0.88,0.84,0.75,0,0.8,0.89,0.94,0.945,0.96,0.94,0.93,0.94,0.95,0.91,0.89,0.85,0.77,0.69,0,0,0,0,0.7,0.78,0.85,0.905,0.915,0.945,0.955,0.92,0.93,0.96,0.935,0.95,0.905,0.81,0,0.76,0.85,0.88,0.905,0.86,0.89,0.87,0.78,0.77,0.81,0.81,0.81,0.77,0.73,0.74,0.72,0.65,0.67,0.65,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.61,0.61,0.66,0.66,0.71,0.74,0.71,0.77,0.8,0.82,0.81,0.76,0.75,0.85,0.9,0.88,0.89,0.88,0.84,0.75,0,0.8,0.89,0.94,0.945,0.96,0.94,0.93,0.94,0.95,0.91,0.89,0.85,0.77,0.69,0,0,0,0,0.7,0.78,0.85,0.905,0.915,0.945,0.955,0.92,0.93,0.96,0.935,0.95,0.905,0.81,0,0.76,0.85,0.88,0.905,0.86,0.89,0.87,0.78,0.77,0.81,0.81,0.81,0.77,0.73,0.74,0.72,0.65,0.67,0.65,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0.003,0.003,0.003,0.006,0.003,0.006,0.006,0.006,0.009,0.009,0.009,0.009,0.009,0.009,0.009,0.012,0.009,0.009,0.012,0.014,0.012,0.009,0.009,0.014,0.015,0.014,0.015,0.015,0.014,0.006,0,0.012,0.016,0.017,0.017,0.018,0.017,0.016,0.018,0.016,0.017,0.016,0.015,0.009,0.009,0.006,0,0,0.003,0.009,0.016,0.018,0.021,0.021,0.022,0.023,0.023,0.023,0.027,0.025,0.026,0.024,0.021,0.009,0.019,0.025,0.027,0.028,0.027,0.029,0.028,0.024,0.026,0.029,0.029,0.03,0.029,0.026,0.028,0.028,0.025,0.027,0.025,0.025,0.025,0.022,0.021,0.021,0.018,0.017,0.014,0.009,0.003,0.006,0,0,0,0,0,0,0,0.006,0.012,0.018,0.022,0.021,0.026,0.028,0.033,0.03,0.036,0.036,0.039,0.036,0.045,0.048,0.042,0.039,0.048,0.054,0.051,0.045,0.045,0.051,0.066,0.06,0.057,0.063,0.048,0.048,0.027,0.051,0.051,0.069,0.072,0.066,0.066,0.069,0.069,0.072,0.066,0.078,0.081,0.051,0.045,0.039,0.012,0.012,0.036,0.048,0.048,0.063,0.081,0.081,0.081,0.072,0.075,0.078,0.093,0.096,0.09,0.072,0.072,0.045,0.069,0.072,0.063,0.093,0.087,0.084,0.081,0.072,0.075,0.078,0.06,0.072,0.072,0.06,0.066,0.066,0.063,0.066,0.066,0.06,0.06,0.051,0.057,0.054,0.027,0.021,0.021,0.018,0.015,0.012,0.003,0,0]], TOP = [1.05, 0.11], TAU = 2 * Math.PI, LAPS = 45, SUB = 24, FINE = 5, PTS = SUB * FINE, KAP = 2; // FINE: extra points so the drawn path looks smooth
+let I0 = 0; for (let i = 0; i < 400; i++) I0 += Math.exp(KAP * Math.cos(TAU * i / 400)) / 400;
+const kind = () => +document.querySelector('[name=kind]:checked').value;
+const X = () => +$('x').value;
+const strength = () => $('e').value * TOP[kind()];
+
+// One lap around the ring. q = angle around the tube, p = turns around the tube per lap. rec receives the angle along the way.
+function lap(s, k, e, rec) {
+  if (!k) {
+    s.p -= e / TAU * Math.sin(s.q);
+    for (let i = 1; i <= SUB; i++) { s.q += TAU * s.p / SUB; if (rec) rec(s.q); }
+  } else {
+    const h = TAU / SUB, push = (t, z) => { s.p -= z * h * e * KAP / (I0 * I0) * Math.exp(KAP * (Math.cos(t) + Math.cos(s.q))) * Math.sin(s.q); };
+    push(0, 0.5);
+    for (let i = 1; i <= SUB; i++) { s.q += h * s.p; push(i * h, i === SUB ? 0.5 : 1); if (rec) rec(s.q); }
+  }
+}
+// find the starting speed whose average turns-per-lap equals R/r
+function startSpeed(x, k, e) {
+  let lo = x - 0.6, hi = x + 0.6;
+  for (let i = 0; i < 26; i++) {
+    const m = (lo + hi) / 2, s = { q:0, p:m };
+    for (let n = 0; n < 500; n++) lap(s, k, e);
+    if (s.q / TAU / 500 < x) lo = m; else hi = m;
+  }
+  return (lo + hi) / 2;
+}
+
+const donut = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color:0x2f6fb8, transparent:true, opacity:0.28, side:THREE.DoubleSide, depthWrite:false }));
+const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color:0xffc861 }));
+trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array((LAPS * PTS + 1) * 3), 3)); trail.frustumCulled = false;
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 16), new THREE.MeshBasicMaterial({ color:0xffffff }));
+scene.add(donut, trail, head);
+
+function canvas2d(id) { const c = $(id), r = Math.min(devicePixelRatio, 2), w = c.parentElement.clientWidth, h = +(c.dataset.h = c.dataset.h || c.height); c.style.width = '100%'; c.style.height = h + 'px'; c.width = w * r; c.height = h * r; const g = c.getContext('2d'); g.scale(r, r); g.fillStyle = '#0a0d16'; g.fillRect(0, 0, w, h); return [g, w, h]; }
+let shown = 0;
+function rebuild() {
+  const x = X(), k = kind(), e = strength(), r = 1 / (x + 1), R = x * r;
+  $('xVal').textContent = x.toFixed(3); $('eVal').textContent = e.toFixed(k ? 3 : 2);
+  const limit = SKY[k][Math.min(199, Math.floor((x - 1) * 100 + 1e-9))], simple = [1, 2, 3, 4].some(n => Math.abs(x * n - Math.round(x * n)) < 1e-4);
+  $('rB').textContent = simple ? 'any nudge' : limit ? limit.toFixed(k ? 3 : 2) : 'very weak nudge';
+  const bad = e > 0 && (simple || e > limit);
+  $('rV').textContent = bad ? (simple ? 'locked or scrambled' : 'broken') : 'orderly'; $('rV').style.color = bad ? '#ff6d7a' : '#7fe08a';
+  trail.material.color.set(bad ? 0xff6d7a : 0xffc861);
+  donut.geometry.dispose(); donut.geometry = new THREE.TorusGeometry(R, r, 48, 128).rotateX(Math.PI / 2);
+  const p0 = e ? startSpeed(x, k, e) : x, s = { q:0, p:p0 }, arr = trail.geometry.attributes.position.array;
+  let i = 0;
+  const point = q => { const t = TAU * i / PTS, d = R + r * 1.004 * Math.cos(q); arr[i * 3] = d * Math.cos(t); arr[i * 3 + 1] = r * 1.004 * Math.sin(q); arr[i * 3 + 2] = -d * Math.sin(t); i++; };
+  let prev = 0; const put = q => { for (let f = 1; f <= FINE; f++) point(prev + (q - prev) * f / FINE); prev = q; };
+  point(0); for (let n = 0; n < LAPS; n++) lap(s, k, e, put);
+  trail.geometry.attributes.position.needsUpdate = true; shown = 0;
+
+  const [g, w, h] = canvas2d('map'), z = { q:0, p:p0 }; g.fillStyle = bad ? '#ff6d7a' : '#ffc861';
+  for (let n = 0; n < 2500; n++) { lap(z, k, e); const a = ((z.q / TAU) % 1 + 1.5) % 1; g.fillRect(a * w - 0.75, h / 2 - (z.p - x) / 0.5 * h / 2 - 0.75, 1.6, 1.6); }
+  g.fillStyle = '#a3abbc'; g.font = '12px system-ui'; g.fillText('position around the tube →', 6, h - 6); g.fillText('↑ speed around the tube', 6, 14);
+
+  const [G, W, H] = canvas2d('sky'), base = H - 16;
+  SKY[k].forEach((v, j) => { G.fillStyle = j === 61 ? '#ffc861' : '#4f86c6'; G.fillRect(j * W / 200, base - v / TOP[k] * base, Math.max(1, W / 200 - 0.4), v / TOP[k] * base); });
+  G.strokeStyle = '#ffc861'; G.beginPath(); G.moveTo(0.618 * W / 2, 0); G.lineTo(0.618 * W / 2, base); G.stroke();
+  G.strokeStyle = '#ffffff'; G.beginPath(); G.arc((x - 1) * W / 2, base - e / TOP[k] * base, 4, 0, 7); G.stroke();
+  G.setLineDash([3, 3]); G.strokeStyle = '#a3abbc'; G.beginPath(); G.moveTo(0, base - e / TOP[k] * base); G.lineTo(W, base - e / TOP[k] * base); G.stroke();
+  G.fillStyle = '#a3abbc'; G.font = '12px system-ui'; [[1, 0], [1.5, W / 4 - 8], [2, W / 2 - 4], [2.5, W * 3 / 4 - 8], [3, W - 8]].forEach(([t, a]) => G.fillText(t, a, H - 3));
+}
+$('x').oninput = $('e').oninput = rebuild;
+document.querySelectorAll('[name=kind]').forEach(b => b.onchange = rebuild);
+document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { $('x').step = 'any'; $('x').value = b.dataset.x; rebuild(); });
+$('sky').onclick = ev => { const b = $('sky').getBoundingClientRect(); $('x').value = Math.max(1.05, Math.min(2.95, 1 + 2 * (ev.clientX - b.left) / b.width)); rebuild(); };
+let last = performance.now();
+(function frame(now = last) {
+  requestAnimationFrame(frame);
+  shown = Math.min(LAPS * PTS, shown + Math.min(0.05, (now - last) / 1000) * 3 * PTS); last = now;
+  const n = Math.floor(shown), a = trail.geometry.attributes.position.array;
+  trail.geometry.setDrawRange(0, n + 1); head.position.set(a[n * 3], a[n * 3 + 1], a[n * 3 + 2]);
+  controls.update(); renderer.render(scene, camera);
+})();
+rebuild();
+
+$('toggle').onclick = () => { const c = $('panel').classList.toggle('collapsed'); $('toggle').textContent = c ? '+' : '–'; resize(); };
+addEventListener('resize', resize);
+resize();
+</script>
+</body>
+</html>
